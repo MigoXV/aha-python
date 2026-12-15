@@ -72,7 +72,7 @@ SERVER_EVENTS = TypeAdapter(binary_type(AhaRealtimeServerEvent))
 
 def event_payload(event: Any) -> dict[str, Any]:
     return (
-        event.model_dump(mode="python", exclude_none=True)
+        event.model_dump(mode="python", exclude_unset=True)
         if isinstance(event, BaseModel)
         else event
     )

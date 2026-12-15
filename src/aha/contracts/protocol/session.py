@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from typing import Annotated, Literal, TypeAlias
+from typing import Literal, TypeAlias
 
-from openai._utils._transform import PropertyInfo
 from openai.types.realtime import (
     RealtimeSessionCreateRequest,
     RealtimeTranscriptionSessionCreateRequest,
@@ -34,10 +33,9 @@ class AhaAudioPCM(AudioPCM):
     type: Literal["audio/pcm"] | None = None
 
 
-AhaAudioFormat: TypeAlias = Annotated[
-    AhaAudioPCM | AudioPCMU | AudioPCMA,
-    PropertyInfo(discriminator="type"),
-]
+# Pydantic validates the literal format tags. Avoid OpenAI's private request
+# transformation metadata, which isn't needed by the WebSocket codec.
+AhaAudioFormat: TypeAlias = AhaAudioPCM | AudioPCMU | AudioPCMA
 
 
 class AhaRealtimeAudioConfigInput(RealtimeAudioConfigInput):

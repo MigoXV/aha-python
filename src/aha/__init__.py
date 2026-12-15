@@ -6,7 +6,7 @@ if TYPE_CHECKING:
     from ._common import AudioFormat, Limits, UnknownEvent
     from .client import AsyncAudioHarness, AudioHarness
 
-__version__ = "0.1.0"
+__version__ = "0.1.2a1"
 
 __all__ = ["AudioHarness", "AsyncAudioHarness", "AudioFormat", "Limits", "UnknownEvent"]
 
