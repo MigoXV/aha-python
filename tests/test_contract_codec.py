@@ -94,3 +94,42 @@ def test_resource_commands_match_current_contract():
     assert len({event["event_id"] for event in events}) == len(events)
     for event in events:
         decode_client_event(event)
+
+
+def test_transcription_session_round_trip_preserves_null_and_vendor_fields():
+    from aha.contracts.json_codec import decode_server_event, encode_client_event
+
+    session = {
+        "type": "transcription",
+        "audio": {"input": {
+            "format": {"type": "audio/pcm", "rate": 16000},
+            "transcription": {"model": "qwen3-asr", "language": "zh", "prompt": "昇腾"},
+            "turn_detection": None,
+        }},
+    }
+    update = {"type": "session.update", "session": session}
+    assert encode_client_event(decode_client_event(update)) == update
+    updated = {
+        "type": "session.updated", "event_id": "e",
+        "session": {**session, "id": "sess_test", "object": "realtime.transcription_session"},
+    }
+    assert encode_server_event(decode_server_event(updated)) == updated
+
+
+def test_explicit_null_in_standard_event_is_not_dropped():
+    from aha.contracts.json_codec import decode_server_event
+
+    payload = {"type": "input_audio_buffer.committed", "event_id": "e",
+               "item_id": "i", "previous_item_id": None}
+    assert encode_server_event(decode_server_event(payload)) == payload
+
+
+@pytest.mark.parametrize("path", ["audio", "audio.input", "audio.input.transcription"])
+def test_invalid_transcription_session_reports_field(path):
+    from aha._common import AudioFormat, initial_config
+
+    value = None
+    for name in reversed(path.split(".")):
+        value = {name: value}
+    with pytest.raises(ValueError, match="session." + path):
+        initial_config("qwen3-asr", True, AudioFormat(), value)

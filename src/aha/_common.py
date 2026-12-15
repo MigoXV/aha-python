@@ -10,8 +10,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .contracts import AHA_REALTIME_SERVER_EVENT_ADAPTER, CLIENT_EVENTS, SERVER_EVENTS
-from .contracts.json_codec import _decode_model, _encode
+from .contracts import AHA_REALTIME_SERVER_EVENT_ADAPTER, event_payload
+from .contracts.json_codec import decode_server_event, encode_client_event
 from .errors import ProtocolError
 
 
@@ -104,25 +104,17 @@ def parse_event(raw: str | bytes) -> BaseModel:
             raise ValueError("事件必须包含字符串 type")
         if payload["type"] not in known_event_types():
             return UnknownEvent.model_validate({**payload, "raw": payload})
-        wire = AHA_REALTIME_SERVER_EVENT_ADAPTER.validate_python(payload, extra="allow")
-        # Keep server validation unchanged. The SDK adds decoded PCM to its view.
-        return SERVER_EVENTS.validate_python(_decode_model(wire), extra="allow")
+        return decode_server_event(payload)
     except (ValueError, UnicodeError, TypeError) as exc:
         raise ProtocolError("服务端事件格式无效") from exc
 
 
 def encode_event(event: BaseModel | dict[str, Any], limit: int) -> tuple[str, str]:
-    payload = (
-        event.model_dump(mode="python", exclude_unset=True)
-        if isinstance(event, BaseModel)
-        else dict(event)
-    )
+    payload = dict(event_payload(event))
     identifier = payload.get("event_id") or f"evt_{uuid4().hex}"
     payload["event_id"] = identifier
-    parsed = CLIENT_EVENTS.validate_python(payload)
-    value = parsed.model_dump(mode="python", exclude_unset=True)
     raw = json.dumps(
-        _encode(value), ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        encode_client_event(payload), ensure_ascii=False, separators=(",", ":"), allow_nan=False
     )
     if len(raw.encode("utf-8")) > limit:
         raise ValueError("事件超过 max_message_bytes")
@@ -163,17 +155,28 @@ def initial_config(
 ) -> dict[str, Any]:
     import copy
 
+    def section(parent: dict[str, Any], field: str, path: str) -> dict[str, Any]:
+        child = parent.setdefault(field, {})
+        if not isinstance(child, dict):
+            raise ValueError(f"{path} 必须是对象")
+        return child
+
+    if session is not None and not isinstance(session, dict):
+        raise ValueError("session 必须是对象")
     value = copy.deepcopy(session or {})
     expected = "transcription" if transcription else "realtime"
     if value.get("type", expected) != expected:
         raise ValueError("session.type 与连接模式不一致")
     value["type"] = expected
-    input_config = value.setdefault("audio", {}).setdefault("input", {})
+    audio_config = section(value, "audio", "session.audio")
+    input_config = section(audio_config, "input", "session.audio.input")
     if "format" in input_config and input_config["format"] != audio.wire():
         raise ValueError("session 音频格式与 audio 不一致")
     input_config["format"] = audio.wire()
     if transcription:
-        recognition = input_config.setdefault("transcription", {})
+        recognition = section(
+            input_config, "transcription", "session.audio.input.transcription"
+        )
         if recognition.get("model", model) != model:
             raise ValueError("session 转写模型与 model 不一致")
         recognition["model"] = model

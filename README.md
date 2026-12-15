@@ -2,14 +2,12 @@
 
 Audio Harness Python SDK，发行包名为 `aha-python`，导入名为 `aha`。
 
-使用 Python 3.10–3.12，通过 Poetry 开发：
+使用 Python 3.10 及以上版本。在 SDK 仓库根目录构建并安装本地 wheel：
 
 ```bash
-poetry env use python3.10
-poetry install
-poetry run aha version
-poetry run pytest
-poetry build
+python -m pip wheel . --no-deps -w dist
+python -m pip install dist/aha_python-0.1.2a1-py3-none-any.whl
+aha version
 ```
 
 首版对接现有 `/v1/realtime` WebSocket 和 `x_aha=v1`。一条连接只有一路输入。
@@ -17,15 +15,14 @@ poetry build
 
 ## 安装与分层
 
-发布前使用构建出的 wheel：
+`aha.contracts` 提供共享的模型、验证器和编解码，导入它不会加载 `aha.client`。
+`aha.contracts.json_codec` 提供 `encode_client_event`、`decode_client_event`、
+`encode_server_event` 和 `decode_server_event`。JSON 中音频使用 Base64，Python 中使用
+`bytes`。编解码保留显式的 `null`，例如关闭自动断句的 `turn_detection`。
 
-```bash
-poetry run python -m pip install /workspace/libs/aha-python/dist/aha_python-0.1.0-py3-none-any.whl
-```
-
-`aha.contracts` 提供共享的模型、验证器和编解码；导入它不会加载 `aha.client`。
-为了保持现有服务端的类型继承和协议一致性，基础依赖保留 OpenAI 2.50 系列、Pydantic v2，
-客户端使用 websockets 15。SDK 不依赖服务端源码、NumPy、音频设备、Torch 或模型运行时。
+SDK 兼容 OpenAI Python 2.50 起的 2.x 和 3.x，使用 Pydantic 2.12 及以上的 v2 版本。
+WebSocket 客户端需要 websockets 15–17。`aha` 命令使用 Python 标准库解析参数。
+SDK 不依赖服务端源码、NumPy、音频设备、Torch 或模型运行时。
 导入不会建立连接或启动线程。同步和异步客户端分别使用原生同步和异步 WebSocket。
 
 ## 实时转写
@@ -95,7 +92,7 @@ TTS `response.output_audio.delta` 的 `delta` 是解码后的 PCM bytes；输出
 参考 [文本与 TTS 示例](examples/voice.py) 和 [内存 PCM 示例](examples/pcm_stream.py)：
 
 ```bash
-AHA_BASE_URL=http://localhost:8000 AHA_MODEL=voice-agent poetry run python examples/voice.py
+AHA_BASE_URL=http://localhost:8000 AHA_MODEL=voice-agent python examples/voice.py
 ```
 
 交互式客户端体验测试见 [SDK 客户端工作台](examples/sdk_client_demo/README.md)。
@@ -146,10 +143,10 @@ client = AsyncAudioHarness(
 ## 契约与验证
 
 ```bash
-poetry run aha schema --direction client
-poetry run aha schema --direction server
-poetry run pytest
-poetry build
+aha schema --direction client
+aha schema --direction server
+python -m pip install "pytest>=8.4,<9" "pytest-asyncio>=1.2,<2"
+python -m pytest tests
 ```
 
 Schema 是现有线协议（JSON 中音频为 Base64）；Python `send()` 和事件视图使用 bytes。

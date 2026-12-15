@@ -1,22 +1,21 @@
 [project]
 name = "aha-python"
-version = "0.1.0"
+version = "0.1.2a1"
 description = "Audio Harness 同步与异步 Python SDK 及共享 Realtime 契约"
 authors = [{name = "migo", email = "1695587905@qq.com"}]
 readme = "README.md"
-requires-python = ">=3.10,<3.13"
+requires-python = ">=3.10"
 dependencies = [
-    "openai>=2.50.0,<2.51.0",
-    "pydantic>=2.13.0,<3.0.0",
-    "websockets>=15,<16",
-    "typer>=0.20.0,<0.21.0",
+    "openai>=2.50,<4",
+    "pydantic>=2.12,<3",
+    "websockets>=15,<18",
 ]
 
 [tool.poetry]
 packages = [{include = "aha", from = "src"}]
 
-[tool.poetry.scripts]
-aha = "aha.commands.app:app"
+[project.scripts]
+aha = "aha.commands.app:main"
 
 [dependency-groups]
 dev = ["pytest>=8.4,<9", "pytest-asyncio>=1.2,<2"]

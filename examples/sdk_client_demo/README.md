@@ -14,7 +14,7 @@ poetry build
 cd examples/sdk_client_demo
 poetry env use python3.10
 poetry install
-poetry run python -m pip install ../../dist/aha_python-0.1.0-py3-none-any.whl
+poetry run python -m pip install ../../dist/aha_python-0.1.2a1-py3-none-any.whl
 pnpm --dir src/web install --frozen-lockfile
 pnpm --dir src/web run build
 poetry run aha-sdk-demo --base-url http://127.0.0.1:8000
