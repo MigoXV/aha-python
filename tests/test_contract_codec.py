@@ -133,3 +133,50 @@ def test_invalid_transcription_session_reports_field(path):
         value = {name: value}
     with pytest.raises(ValueError, match="session." + path):
         initial_config("qwen3-asr", True, AudioFormat(), value)
+
+
+@pytest.mark.parametrize("kind", ["transcription", "realtime"])
+@pytest.mark.parametrize("selection", [{}, {"soft_prompt": "names"}, {"soft_prompt": None}])
+def test_soft_prompt_is_independent_of_text(kind, selection):
+    from aha.contracts import AhaAudioTranscription
+    from aha.contracts.json_codec import decode_server_event
+
+    transcription = {"model": "qwen3-asr", "prompt": "陈宁、MANAS", **selection}
+    session = {"type": kind, "audio": {"input": {"transcription": transcription}}}
+    event = {"type": "session.update", "event_id": "cfg", "session": session}
+    _, wire = encode_event(event, 65536)
+    assert json.loads(wire) == event
+    config = decode_client_event(json.loads(wire)).session.audio.input.transcription
+    assert isinstance(config, AhaAudioTranscription)
+    assert config.soft_prompt == selection.get("soft_prompt")
+    updated = {**event, "type": "session.updated"}
+    assert encode_server_event(decode_server_event(updated)) == updated
+
+
+@pytest.mark.parametrize("kind", ["transcription", "realtime"])
+@pytest.mark.parametrize("extra", [None, {}, {"beam": 5, "nested": {"items": ["张三", True, 0.5, None]}}])
+def test_transcription_extra_round_trip(kind, extra):
+    from aha.contracts.json_codec import decode_server_event
+
+    config = {"soft_prompt": "names", "extra": extra}
+    session = {"type": kind, "audio": {"input": {"transcription": config}}}
+    event = {"type": "session.update", "event_id": "cfg", "session": session}
+    _, wire = encode_event(event, 65536)
+    assert json.loads(wire) == event
+    parsed = decode_client_event(json.loads(wire)).session.audio.input.transcription
+    assert "extra" in parsed.model_fields_set
+    assert parsed.extra == extra
+    updated = {**event, "type": "session.updated"}
+    assert encode_server_event(decode_server_event(updated)) == updated
+
+
+@pytest.mark.parametrize("extra", [[], "bad", {"nested": [b"pcm"]}])
+def test_transcription_extra_requires_json_object(extra):
+    from aha.contracts.json_codec import decode_server_event
+
+    audio = {"input": {"transcription": {"extra": extra}}}
+    session = {"type": "transcription", "audio": audio}
+    with pytest.raises(ValidationError):
+        encode_event({"type": "session.update", "session": session}, 65536)
+    with pytest.raises(ValidationError):
+        decode_server_event({"type": "session.updated", "session": session, "event_id": "e"})

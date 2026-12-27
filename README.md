@@ -6,7 +6,7 @@ Audio Harness Python SDK，发行包名为 `aha-python`，导入名为 `aha`。
 
 ```bash
 python -m pip wheel . --no-deps -w dist
-python -m pip install dist/aha_python-0.1.2a1-py3-none-any.whl
+python -m pip install dist/aha_python-0.2.0a1-py3-none-any.whl
 aha version
 ```
 
@@ -54,6 +54,24 @@ async def run(pcm_chunks):
                 sender.cancel()
                 await asyncio.gather(sender, return_exceptions=True)
 ```
+
+支持命名软提示的引擎可通过 `session.audio.input.transcription.soft_prompt` 选择已加载的权重。
+同步和异步客户端均可将以下配置传给 `connect(session=config, ...)`。
+
+```python
+config = {"audio": {"input": {"transcription": {
+    "soft_prompt": "names",
+    "extra": {"beam_size": 5, "custom_dictionary": ["张三", "李四"]},
+    "prompt": "陈宁、MANAS",
+}}}}
+```
+
+`prompt` 仅传递文本上下文。更新会话时，省略 `soft_prompt` 表示保持原选择，显式传入
+`None` 表示清除选择。该字段需要引擎端支持。
+
+`session.audio.input.transcription.extra` 是可选的 JSON 对象，可包含嵌套对象、数组和
+`null`。SDK 保留该字段的层级及显式传入的 `None`，具体参数和更新语义由引擎定义。
+上面的扩展参数仅作示例。
 
 异步 `send_audio` 接受 bytes、同步或异步 bytes 迭代来源；同步版本接受 bytes 或同步来源。
 来源必须为 PCM S16LE 单声道，支持 16/24 kHz，默认 24 kHz。SDK 合并碎块并按默认 20 ms 分块，
