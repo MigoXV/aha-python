@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from typing import TypeAlias
+from typing import Annotated, TypeAlias
 
 from openai.types.realtime import RealtimeClientEvent, RealtimeServerEvent
-from pydantic import TypeAdapter
+from pydantic import AfterValidator, TypeAdapter
 
 from .aha_v1 import (
     AhaDiarizationClusterAssignment,
@@ -39,6 +39,7 @@ from .aha_v1 import (
 )
 from .session import (
     AhaAudioPCM,
+    AhaAudioTranscription,
     AhaRealtimeSession,
     AhaRealtimeSessionCreateRequest,
     AhaRealtimeTranscriptionSessionCreateRequest,
@@ -47,14 +48,26 @@ from .session import (
     AhaSessionUpdatedEvent,
 )
 
+
+def _check_transcription_extra(event):
+    # OpenAI's fallback session models accept unknown fields without validation.
+    if event.type in ("session.update", "session.created", "session.updated"):
+        audio = getattr(event.session, "audio", None)
+        config = getattr(getattr(audio, "input", None), "transcription", None)
+        if config is not None and "extra" in (config.model_extra or {}):
+            AhaAudioTranscription.model_validate({"extra": config.model_extra["extra"]})
+    return event
+
+
 AhaRealtimeClientEvent: TypeAlias = (
-    AhaSessionUpdateEvent | AhaV1ClientEvent | RealtimeClientEvent
+    AhaSessionUpdateEvent | AhaV1ClientEvent
+    | Annotated[RealtimeClientEvent, AfterValidator(_check_transcription_extra)]
 )
 AhaRealtimeServerEvent: TypeAlias = (
     AhaSessionCreatedEvent
     | AhaSessionUpdatedEvent
     | AhaV1ServerEvent
-    | RealtimeServerEvent
+    | Annotated[RealtimeServerEvent, AfterValidator(_check_transcription_extra)]
 )
 
 AHA_REALTIME_SESSION_ADAPTER = TypeAdapter(AhaRealtimeSession)
@@ -66,6 +79,7 @@ __all__ = [
     "AHA_REALTIME_SERVER_EVENT_ADAPTER",
     "AHA_REALTIME_SESSION_ADAPTER",
     "AhaAudioPCM",
+    "AhaAudioTranscription",
     "AhaAgentBackendApprovalResponseEvent",
     "AhaAgentBackendCancelEvent",
     "AhaAgentBackendQuestionResponseEvent",

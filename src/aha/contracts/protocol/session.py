@@ -9,6 +9,7 @@ from openai.types.realtime import (
     SessionUpdateEvent,
     SessionUpdatedEvent,
 )
+from openai.types.realtime.audio_transcription import AudioTranscription
 from openai.types.realtime.realtime_audio_config import RealtimeAudioConfig
 from openai.types.realtime.realtime_audio_config_input import (
     RealtimeAudioConfigInput,
@@ -24,6 +25,7 @@ from openai.types.realtime.realtime_transcription_session_audio import (
 from openai.types.realtime.realtime_transcription_session_audio_input import (
     RealtimeTranscriptionSessionAudioInput,
 )
+from pydantic import JsonValue
 
 
 class AhaAudioPCM(AudioPCM):
@@ -38,8 +40,16 @@ class AhaAudioPCM(AudioPCM):
 AhaAudioFormat: TypeAlias = AhaAudioPCM | AudioPCMU | AudioPCMA
 
 
+class AhaAudioTranscription(AudioTranscription):
+    """Transcription settings with a named soft prompt and engine-specific options."""
+
+    soft_prompt: str | None = None
+    extra: dict[str, JsonValue] | None = None
+
+
 class AhaRealtimeAudioConfigInput(RealtimeAudioConfigInput):
     format: AhaAudioFormat | None = None
+    transcription: AhaAudioTranscription | None = None
 
 
 class AhaRealtimeAudioConfig(RealtimeAudioConfig):
@@ -54,6 +64,7 @@ class AhaRealtimeTranscriptionSessionAudioInput(
     RealtimeTranscriptionSessionAudioInput
 ):
     format: AhaAudioFormat | None = None
+    transcription: AhaAudioTranscription | None = None
 
 
 class AhaRealtimeTranscriptionSessionAudio(
