@@ -925,4 +925,4 @@ reference = "tuna"
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10"
-content-hash = "660477a44a376d6382f982fa62c9b16e2e51031f2eee27913688176b697cbc09"
+content-hash = "d14d44e6ae77d0d6441260da979442a896407e6dfe6c97891e36fb77956f7389"

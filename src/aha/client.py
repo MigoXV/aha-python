@@ -7,13 +7,16 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from typing import Any, Generic, TypeVar
 
+import httpx
+from pydantic import ValidationError
 from websockets.asyncio.client import connect as async_connect
 from websockets.sync.client import connect as sync_connect
 
 from ._async_session import AsyncRealtimeSession
-from ._common import AudioFormat, Limits, connection_url, initial_config
+from ._common import AudioFormat, Limits, adapters_url, connection_url, initial_config
 from ._sync_session import RealtimeSession
-from .errors import ConnectionClosed, HandshakeError
+from .contracts import TranscriptionAdapterList
+from .errors import ConnectionClosed, HandshakeError, ProtocolError
 
 C = TypeVar("C")
 
@@ -43,6 +46,43 @@ class _ConnectResource(Generic[C]):
         )
 
 
+A = TypeVar("A")
+
+
+class _Transcriptions(_ConnectResource[C], Generic[C, A]):
+    def __init__(self, connect: Callable[..., C], adapters: A) -> None:
+        super().__init__(connect, True)
+        self.adapters = adapters
+
+
+def _parse_adapters(response: httpx.Response) -> TranscriptionAdapterList:
+    response.raise_for_status()
+    try:
+        return TranscriptionAdapterList.model_validate_json(response.content)
+    except ValidationError as exc:
+        raise ProtocolError("无效的转写适配器列表") from exc
+
+
+class _Adapters:
+    def __init__(self, client: _Client) -> None:
+        self._client = client
+
+    def list(self) -> TranscriptionAdapterList:
+        url, options = self._client._adapter_request()
+        with httpx.Client(**options) as client:
+            return _parse_adapters(client.get(url))
+
+
+class _AsyncAdapters:
+    def __init__(self, client: _Client) -> None:
+        self._client = client
+
+    async def list(self) -> TranscriptionAdapterList:
+        url, options = self._client._adapter_request()
+        async with httpx.AsyncClient(**options) as client:
+            return _parse_adapters(await client.get(url))
+
+
 class _Client:
     def __init__(
         self,
@@ -68,6 +108,19 @@ class _Client:
     def _check_open(self) -> None:
         if self._closed:
             raise ConnectionClosed("客户端已关闭")
+
+    def _adapter_request(self) -> tuple[str, dict[str, Any]]:
+        self._check_open()
+        url = adapters_url(self.base_url)
+        if self._ssl is not None and not url.startswith("https://"):
+            raise ValueError("ssl_context 只能用于 HTTPS")
+        return url, {
+            "headers": self._headers,
+            "verify": self._ssl or True,
+            "trust_env": self._proxy is True,
+            "proxy": self._proxy if isinstance(self._proxy, str) else None,
+            "timeout": httpx.Timeout(self.limits.send_timeout, connect=self.limits.connect_timeout),
+        }
 
     def _options(self, url: str) -> dict[str, Any]:
         options = dict(
@@ -104,7 +157,7 @@ class AudioHarness(_Client):
             proxy=proxy,
             limits=limits,
         )
-        self.transcriptions = _ConnectResource(self._connect, True)
+        self.transcriptions = _Transcriptions(self._connect, _Adapters(self))
         self.realtime = _ConnectResource(self._connect, False)
         self._sessions: set[RealtimeSession] = set()
         self._lock = threading.Lock()
@@ -176,7 +229,7 @@ class AsyncAudioHarness(_Client):
             proxy=proxy,
             limits=limits,
         )
-        self.transcriptions = _ConnectResource(self._connect, True)
+        self.transcriptions = _Transcriptions(self._connect, _AsyncAdapters(self))
         self.realtime = _ConnectResource(self._connect, False)
         self._sessions: set[AsyncRealtimeSession] = set()
 
