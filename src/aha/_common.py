@@ -5,7 +5,7 @@ import math
 from dataclasses import dataclass
 from functools import cache
 from typing import Any, Literal
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -142,10 +142,13 @@ def _api_base(base_url: str) -> tuple[str, str, str, dict[str, str]]:
     return url.scheme, url.netloc, path, query
 
 
-def adapters_url(base_url: str) -> str:
+def adapters_url(base_url: str, adapter_id: str | None = None) -> str:
     scheme, host, path, query = _api_base(base_url)
     scheme = {"ws": "http", "wss": "https"}.get(scheme, scheme)
-    return urlunsplit((scheme, host, path + "/audio/transcriptions/adapters", urlencode(query), ""))
+    path += "/audio/transcriptions/adapters"
+    if adapter_id is not None:
+        path += "/" + quote(adapter_id, safe="")
+    return urlunsplit((scheme, host, path, urlencode(query), ""))
 
 
 def connection_url(

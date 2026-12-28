@@ -6,12 +6,12 @@ Audio Harness Python SDK，发行包名为 `aha-python`，导入名为 `aha`。
 
 ```bash
 python -m pip wheel . --no-deps -w dist
-python -m pip install dist/aha_python-0.2.0a2-py3-none-any.whl
+python -m pip install dist/aha_python-0.2.0a3-py3-none-any.whl
 aha version
 ```
 
-支持查询转写适配器，并对接 `/v1/realtime` WebSocket 和 `x_aha=v1`。一条连接只有一路输入。
-不提供文件上传、文件转写、Jobs、Artifacts、gRPC 客户端或多 Stream。
+支持查询、上传、替换和卸载转写适配器，并对接 `/v1/realtime` WebSocket 和 `x_aha=v1`。一条连接只有一路输入。
+不提供音频文件上传、文件转写、Jobs、Artifacts、gRPC 客户端或多 Stream。
 
 ## 自动发布
 
@@ -48,6 +48,27 @@ with AudioHarness(base_url="https://audio.example/v1") as client:
 返回类型为 `aha.contracts.TranscriptionAdapterList`。当 `type` 为 `prompt_tuning` 时，
 将所选条目的 `id` 传给转写会话的 `soft_prompt`。空列表表示当前实例没有可用适配器。
 HTTP 请求失败抛出 `httpx.HTTPError`，响应格式错误抛出 `aha.errors.ProtocolError`。
+
+## 管理转写适配器
+
+支持动态管理的 Qwen-ASR 实例可以直接接收单张量 safetensors 文件。同步和异步客户端共用相同方法，异步调用时在每个方法前加 `await`。
+
+```python
+from pathlib import Path
+from aha import AudioHarness
+
+with AudioHarness(base_url="https://audio.example/v1") as client:
+    adapters = client.transcriptions.adapters
+    adapter = adapters.create(id="domain", file=Path("h60-p064/prompt.safetensors"))
+    print(adapter.id, adapter.num_virtual_tokens)
+    updated = adapters.replace(adapter.id, file="WH03/prompt.safetensors")
+    print(updated.id, updated.num_virtual_tokens)
+    adapters.delete(adapter.id)
+```
+
+`file` 接受路径字符串、`Path`、`bytes` 或已打开的二进制文件。SDK 从当前位置读到末尾，调用方负责关闭自己打开的文件。上传会把整个小型权重文件读入内存。创建和替换返回 `TranscriptionAdapter`，删除成功返回 `None`。
+
+Qwen-ASR 使用 POST 创建，PUT 保留原 ID，DELETE 卸载。重复创建或容量已满时捕获 `httpx.HTTPStatusError` 并检查 `exc.response.status_code == 409`。满额时可原位替换，新增前需先卸载。已选用该 ID 的连接从下一句开始使用新权重。卸载后收到 `soft_prompt_unloaded` 时，请用 `session.update` 重选或清除软提示。
 
 ## 安装与分层
 

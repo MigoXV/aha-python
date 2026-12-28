@@ -5,7 +5,8 @@ import ssl
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from typing import Any, Generic, TypeVar
+from pathlib import Path
+from typing import Any, BinaryIO, Generic, TypeVar
 
 import httpx
 from pydantic import ValidationError
@@ -15,7 +16,7 @@ from websockets.sync.client import connect as sync_connect
 from ._async_session import AsyncRealtimeSession
 from ._common import AudioFormat, Limits, adapters_url, connection_url, initial_config
 from ._sync_session import RealtimeSession
-from .contracts import TranscriptionAdapterList
+from .contracts import TranscriptionAdapter, TranscriptionAdapterList
 from .errors import ConnectionClosed, HandshakeError, ProtocolError
 
 C = TypeVar("C")
@@ -55,12 +56,35 @@ class _Transcriptions(_ConnectResource[C], Generic[C, A]):
         self.adapters = adapters
 
 
-def _parse_adapters(response: httpx.Response) -> TranscriptionAdapterList:
+_Upload = str | Path | bytes | BinaryIO
+_Result = TypeVar("_Result", TranscriptionAdapter, TranscriptionAdapterList)
+
+
+def _parse_adapter(response: httpx.Response, model: type[_Result]) -> _Result:
     response.raise_for_status()
     try:
-        return TranscriptionAdapterList.model_validate_json(response.content)
+        return model.model_validate_json(response.content)
     except ValidationError as exc:
-        raise ProtocolError("无效的转写适配器列表") from exc
+        raise ProtocolError("无效的转写适配器响应") from exc
+
+
+def _check_id(value: str) -> str:
+    if (not isinstance(value, str) or value in ("", ".", "..")
+            or any(c in "/\\<>" or c.isspace() or not c.isprintable() for c in value)):
+        raise ValueError("无效的适配器 ID")
+    return value
+
+
+def _upload(file: _Upload) -> dict[str, tuple[str, bytes, str]]:
+    if isinstance(file, (str, Path)):
+        data = Path(file).read_bytes()
+    elif isinstance(file, bytes):
+        data = file
+    else:
+        data = file.read()
+    if not isinstance(data, bytes):
+        raise TypeError("请使用二进制文件")
+    return {"file": ("prompt.safetensors", data, "application/octet-stream")}
 
 
 class _Adapters:
@@ -70,7 +94,23 @@ class _Adapters:
     def list(self) -> TranscriptionAdapterList:
         url, options = self._client._adapter_request()
         with httpx.Client(**options) as client:
-            return _parse_adapters(client.get(url))
+            return _parse_adapter(client.get(url), TranscriptionAdapterList)
+
+    def create(self, id: str, *, file: _Upload) -> TranscriptionAdapter:
+        url, options = self._client._adapter_request()
+        with httpx.Client(**options) as client:
+            response = client.post(url, data={"id": _check_id(id)}, files=_upload(file))
+            return _parse_adapter(response, TranscriptionAdapter)
+
+    def replace(self, id: str, *, file: _Upload) -> TranscriptionAdapter:
+        url, options = self._client._adapter_request(_check_id(id))
+        with httpx.Client(**options) as client:
+            return _parse_adapter(client.put(url, files=_upload(file)), TranscriptionAdapter)
+
+    def delete(self, id: str) -> None:
+        url, options = self._client._adapter_request(_check_id(id))
+        with httpx.Client(**options) as client:
+            client.delete(url).raise_for_status()
 
 
 class _AsyncAdapters:
@@ -80,7 +120,25 @@ class _AsyncAdapters:
     async def list(self) -> TranscriptionAdapterList:
         url, options = self._client._adapter_request()
         async with httpx.AsyncClient(**options) as client:
-            return _parse_adapters(await client.get(url))
+            return _parse_adapter(await client.get(url), TranscriptionAdapterList)
+
+    async def create(self, id: str, *, file: _Upload) -> TranscriptionAdapter:
+        url, options = self._client._adapter_request()
+        async with httpx.AsyncClient(**options) as client:
+            response = await client.post(url, data={"id": _check_id(id)},
+                                         files=await asyncio.to_thread(_upload, file))
+            return _parse_adapter(response, TranscriptionAdapter)
+
+    async def replace(self, id: str, *, file: _Upload) -> TranscriptionAdapter:
+        url, options = self._client._adapter_request(_check_id(id))
+        async with httpx.AsyncClient(**options) as client:
+            response = await client.put(url, files=await asyncio.to_thread(_upload, file))
+            return _parse_adapter(response, TranscriptionAdapter)
+
+    async def delete(self, id: str) -> None:
+        url, options = self._client._adapter_request(_check_id(id))
+        async with httpx.AsyncClient(**options) as client:
+            (await client.delete(url)).raise_for_status()
 
 
 class _Client:
@@ -109,9 +167,9 @@ class _Client:
         if self._closed:
             raise ConnectionClosed("客户端已关闭")
 
-    def _adapter_request(self) -> tuple[str, dict[str, Any]]:
+    def _adapter_request(self, adapter_id: str | None = None) -> tuple[str, dict[str, Any]]:
         self._check_open()
-        url = adapters_url(self.base_url)
+        url = adapters_url(self.base_url, adapter_id)
         if self._ssl is not None and not url.startswith("https://"):
             raise ValueError("ssl_context 只能用于 HTTPS")
         return url, {
