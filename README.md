@@ -6,12 +6,48 @@ Audio Harness Python SDK，发行包名为 `aha-python`，导入名为 `aha`。
 
 ```bash
 python -m pip wheel . --no-deps -w dist
-python -m pip install dist/aha_python-0.2.0a1-py3-none-any.whl
+python -m pip install dist/aha_python-0.2.0a2-py3-none-any.whl
 aha version
 ```
 
-首版对接现有 `/v1/realtime` WebSocket 和 `x_aha=v1`。一条连接只有一路输入。
+支持查询转写适配器，并对接 `/v1/realtime` WebSocket 和 `x_aha=v1`。一条连接只有一路输入。
 不提供文件上传、文件转写、Jobs、Artifacts、gRPC 客户端或多 Stream。
+
+## 自动发布
+
+每次推送到 `main` 分支，GitHub Actions 会运行测试、通过 Poetry 构建 wheel 和 sdist，
+并在构建成功后发布到 PyPI。发布前需同步更新 `pyproject.toml` 的 `version` 和
+`src/aha/__init__.py` 的 `__version__`。PyPI 不允许覆盖已经上传的发行文件，重复发布会报错。
+
+首次启用时，在 [PyPI 项目发布设置](https://pypi.org/manage/project/aha-python/settings/publishing/)
+添加 GitHub Trusted Publisher，填写以下配置：
+
+| 字段 | 值 |
+| --- | --- |
+| Owner | `MigoXV` |
+| Repository name | `aha-python` |
+| Workflow name | `publish.yml` |
+| Environment name | `pypi` |
+
+在 GitHub 仓库 Settings → Environments 中创建 `pypi` 环境，并将部署分支限制为 `main`。
+完成后即可使用 OIDC 自动认证发布，无需配置 PyPI API Token。
+
+## 查询转写适配器
+
+```python
+from aha import AudioHarness
+
+with AudioHarness(base_url="https://audio.example/v1") as client:
+    adapters = client.transcriptions.adapters.list()
+    for adapter in adapters.data:
+        print(adapter.id, adapter.type, adapter.model, adapter.num_virtual_tokens)
+```
+
+异步客户端使用 `await client.transcriptions.adapters.list()`。客户端调用
+`GET /v1/audio/transcriptions/adapters`，复用鉴权头、TLS、代理和超时设置。
+返回类型为 `aha.contracts.TranscriptionAdapterList`。当 `type` 为 `prompt_tuning` 时，
+将所选条目的 `id` 传给转写会话的 `soft_prompt`。空列表表示当前实例没有可用适配器。
+HTTP 请求失败抛出 `httpx.HTTPError`，响应格式错误抛出 `aha.errors.ProtocolError`。
 
 ## 安装与分层
 

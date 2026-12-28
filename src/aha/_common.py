@@ -121,9 +121,7 @@ def encode_event(event: BaseModel | dict[str, Any], limit: int) -> tuple[str, st
     return identifier, raw
 
 
-def connection_url(
-    base_url: str, model: str, transcription: bool, extensions: bool, diagnostics: bool
-) -> str:
+def _api_base(base_url: str) -> tuple[str, str, str, dict[str, str]]:
     url = urlsplit(base_url)
     if (
         url.scheme not in ("http", "https", "ws", "wss")
@@ -133,21 +131,36 @@ def connection_url(
         or url.password
     ):
         raise ValueError("base_url 必须是无内嵌凭证的 HTTP(S) 或 WS(S) 地址")
-    if not model.strip():
-        raise ValueError("model 不能为空")
     path = url.path.rstrip("/")
-    if not path.endswith("/v1/realtime"):
-        path += "/realtime" if path.endswith("/v1") else "/v1/realtime"
+    if path.endswith("/v1/realtime"):
+        path = path.removesuffix("/realtime")
+    elif not path.endswith("/v1"):
+        path += "/v1"
     query = dict(parse_qsl(url.query))
     for key in ("intent", "model", "x_aha", "diagnostics"):
         query.pop(key, None)
+    return url.scheme, url.netloc, path, query
+
+
+def adapters_url(base_url: str) -> str:
+    scheme, host, path, query = _api_base(base_url)
+    scheme = {"ws": "http", "wss": "https"}.get(scheme, scheme)
+    return urlunsplit((scheme, host, path + "/audio/transcriptions/adapters", urlencode(query), ""))
+
+
+def connection_url(
+    base_url: str, model: str, transcription: bool, extensions: bool, diagnostics: bool
+) -> str:
+    scheme, host, path, query = _api_base(base_url)
+    if not model.strip():
+        raise ValueError("model 不能为空")
     query.update({"intent": "transcription"} if transcription else {"model": model})
     if extensions:
         query["x_aha"] = "v1"
     if diagnostics:
         query["diagnostics"] = "true"
-    scheme = {"http": "ws", "https": "wss"}.get(url.scheme, url.scheme)
-    return urlunsplit((scheme, url.netloc, path, urlencode(query), ""))
+    scheme = {"http": "ws", "https": "wss"}.get(scheme, scheme)
+    return urlunsplit((scheme, host, path + "/realtime", urlencode(query), ""))
 
 
 def initial_config(
