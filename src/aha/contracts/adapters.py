@@ -26,6 +26,7 @@ class TranscriptionAdapter(BaseModel):
     type: str = Field(min_length=1)
     model: str = Field(min_length=1)
     description: str | None = None
+    details: str | None = None
     config: SerializeAsAny[AdapterConfig] | None = None
 
     @model_validator(mode="before")
