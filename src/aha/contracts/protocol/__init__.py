@@ -43,31 +43,38 @@ from .session import (
     AhaRealtimeSession,
     AhaRealtimeSessionCreateRequest,
     AhaRealtimeTranscriptionSessionCreateRequest,
+    AhaServerVad,
     AhaSessionCreatedEvent,
     AhaSessionUpdateEvent,
     AhaSessionUpdatedEvent,
+    AhaVadPostProcessing,
+    check_vad_post_processing,
 )
 
 
-def _check_transcription_extra(event):
+def _check_session_extensions(event):
     # OpenAI's fallback session models accept unknown fields without validation.
     if event.type in ("session.update", "session.created", "session.updated"):
         audio = getattr(event.session, "audio", None)
-        config = getattr(getattr(audio, "input", None), "transcription", None)
+        audio_input = getattr(audio, "input", None)
+        config = getattr(audio_input, "transcription", None)
         if config is not None and "extra" in (config.model_extra or {}):
             AhaAudioTranscription.model_validate({"extra": config.model_extra["extra"]})
+        detection = getattr(audio_input, "turn_detection", None)
+        if detection is not None:
+            check_vad_post_processing(detection)
     return event
 
 
 AhaRealtimeClientEvent: TypeAlias = (
     AhaSessionUpdateEvent | AhaV1ClientEvent
-    | Annotated[RealtimeClientEvent, AfterValidator(_check_transcription_extra)]
+    | Annotated[RealtimeClientEvent, AfterValidator(_check_session_extensions)]
 )
 AhaRealtimeServerEvent: TypeAlias = (
     AhaSessionCreatedEvent
     | AhaSessionUpdatedEvent
     | AhaV1ServerEvent
-    | Annotated[RealtimeServerEvent, AfterValidator(_check_transcription_extra)]
+    | Annotated[RealtimeServerEvent, AfterValidator(_check_session_extensions)]
 )
 
 AHA_REALTIME_SESSION_ADAPTER = TypeAdapter(AhaRealtimeSession)
@@ -98,6 +105,7 @@ __all__ = [
     "AhaRealtimeSession",
     "AhaRealtimeSessionCreateRequest",
     "AhaRealtimeTranscriptionSessionCreateRequest",
+    "AhaServerVad",
     "AhaSessionCreatedEvent",
     "AhaSessionUpdateEvent",
     "AhaSessionUpdatedEvent",
@@ -113,6 +121,7 @@ __all__ = [
     "AhaVadPhysicalSpeechStoppedEvent",
     "AhaVadTurnCompletedEvent",
     "AhaVadProgressEvent",
+    "AhaVadPostProcessing",
     "AhaVectorObservation",
     "AhaVectorSearchCompletedEvent",
     "AhaVectorSearchFailedEvent",
