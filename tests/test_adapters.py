@@ -2,7 +2,9 @@ import httpx
 import pytest
 
 from aha import AsyncAudioHarness, AudioHarness, Limits
-from aha.contracts import TranscriptionAdapter, TranscriptionAdapterList
+from pydantic import ValidationError
+
+from aha.contracts import AdapterConfig, PromptTuningConfig, TranscriptionAdapter, TranscriptionAdapterList
 from aha.errors import ConnectionClosed, ProtocolError
 
 
@@ -18,7 +20,7 @@ def test_list_adapters(monkeypatch, base):
         assert request.extensions["timeout"]["connect"] == 3
         return httpx.Response(200, json={"object": "list", "data": [
             {"object": "adapter", "id": "ml", "model": "qwen3-asr",
-             "type": "prompt_tuning", "num_virtual_tokens": 64},
+             "type": "prompt_tuning", "config": {"num_virtual_tokens": 64}},
             {"object": "adapter", "id": "other", "model": "qwen3-asr", "type": "future"},
         ]})
 
@@ -29,8 +31,9 @@ def test_list_adapters(monkeypatch, base):
         result = client.transcriptions.adapters.list()
         assert isinstance(result, TranscriptionAdapterList)
         assert isinstance(result.data[0], TranscriptionAdapter)
-        assert result.data[0].num_virtual_tokens == 64
-        assert result.data[1].num_virtual_tokens is None
+        assert result.data[0].config == PromptTuningConfig(num_virtual_tokens=64)
+        assert result.data[1].config is None
+        assert result.data[1].description is None
     with pytest.raises(ConnectionClosed):
         client.transcriptions.adapters.list()
 
@@ -67,7 +70,7 @@ async def test_adapter_writes(monkeypatch, tmp_path, asynchronous):
     replacement = BytesIO(b"replacement")
     calls = []
     result = {"object": "adapter", "type": "prompt_tuning", "model": "qwen3-asr",
-              "id": "ml?#%", "num_virtual_tokens": 64}
+              "id": "ml?#%", "config": {"num_virtual_tokens": 64}, "description": "深度学习"}
 
     def send(self, request):
         calls.append(request.method)
@@ -84,9 +87,11 @@ async def test_adapter_writes(monkeypatch, tmp_path, asynchronous):
         if request.method == "POST":
             assert b'name="id"\r\n\r\nml?#%' in request.content
             assert b"original" in request.content
+            assert b'name="description"\r\n\r\n' + result["description"].encode() in request.content
         else:
             assert b'name="id"' not in request.content
             assert b"replacement" in request.content
+            assert b'name="description"' in request.content
         return httpx.Response(201 if request.method == "POST" else 200, json=result)
 
     async def async_send(self, request):
@@ -102,8 +107,8 @@ async def test_adapter_writes(monkeypatch, tmp_path, asynchronous):
         monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", async_send)
         async with AsyncAudioHarness(**options) as client:
             adapters = client.transcriptions.adapters
-            created = await adapters.create(id=result["id"], file=uploaded)
-            updated = await adapters.replace(created.id, file=replacement)
+            created = await adapters.create(id=result["id"], file=uploaded, description=result["description"])
+            updated = await adapters.replace(created.id, file=replacement, description=result["description"])
             assert await adapters.delete(updated.id) is None
         with pytest.raises(ConnectionClosed):
             await adapters.create(id="new", file=uploaded)
@@ -111,8 +116,8 @@ async def test_adapter_writes(monkeypatch, tmp_path, asynchronous):
         monkeypatch.setattr(httpx.HTTPTransport, "handle_request", sync_send)
         with AudioHarness(**options) as client:
             adapters = client.transcriptions.adapters
-            created = adapters.create(id=result["id"], file=uploaded)
-            updated = adapters.replace(created.id, file=replacement)
+            created = adapters.create(id=result["id"], file=uploaded, description=result["description"])
+            updated = adapters.replace(created.id, file=replacement, description=result["description"])
             assert adapters.delete(updated.id) is None
         with pytest.raises(ConnectionClosed):
             adapters.create(id="new", file=uploaded)
@@ -140,3 +145,25 @@ def test_adapter_write_errors(monkeypatch):
             adapters.replace("domain", file=b"payload")
         with pytest.raises(httpx.HTTPStatusError):
             adapters.delete("domain")
+
+
+def test_adapter_config_requires_nested_prompt_tuning_and_preserves_unknown_types():
+    fields = dict(id="ml", object="adapter", model="qwen3-asr")
+    prompt = TranscriptionAdapter(
+        **fields, type="prompt_tuning", config={"num_virtual_tokens": 64},
+    )
+    assert isinstance(prompt.config, PromptTuningConfig)
+    assert isinstance(prompt.config, AdapterConfig)
+    assert prompt.config.num_virtual_tokens == 64
+    assert prompt.model_dump()["config"] == {"num_virtual_tokens": 64}
+    assert "num_virtual_tokens" not in prompt.model_dump()
+    assert TranscriptionAdapter.model_validate_json(prompt.model_dump_json()) == prompt
+
+    with pytest.raises(ValidationError):
+        TranscriptionAdapter.model_validate({**fields, "type": "prompt_tuning", "num_virtual_tokens": 64})
+
+    config = {"rank": 8, "num_virtual_tokens": 32}
+    future = TranscriptionAdapter(**fields, type="lora", config=config)
+    assert type(future.config) is AdapterConfig
+    assert future.model_dump()["config"] == config
+    assert TranscriptionAdapter.model_validate_json(future.model_dump_json()) == future
