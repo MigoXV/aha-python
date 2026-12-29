@@ -6,7 +6,7 @@ Audio Harness Python SDK，发行包名为 `aha-python`，导入名为 `aha`。
 
 ```bash
 python -m pip wheel . --no-deps -w dist
-python -m pip install dist/aha_python-0.2.0a6-py3-none-any.whl
+python -m pip install dist/aha_python-0.2.0a7-py3-none-any.whl
 aha version
 ```
 
@@ -170,17 +170,62 @@ OpenAI 标准字段 `prefix_padding_ms` 和 `silence_duration_ms` 继续使用�
 实际断句行为由支持此配置的服务实现。
 
 异步 `send_audio` 接受 bytes、同步或异步 bytes 迭代来源；同步版本接受 bytes 或同步来源。
-来源必须为 PCM S16LE 单声道，支持 16/24 kHz，默认 24 kHz。SDK 合并碎块并按默认 20 ms 分块，
+默认音频为 PCM S16LE 单声道，支持 16/24 kHz，默认 24 kHz。SDK 合并碎块并按默认 20 ms 分块，
 不做解码、重采样、静音填充或实时速度节流。来源取得数据的速度由应用控制。
 来源跨块的半个样本会合并，最终仍有半个样本时报错，已发送音频不会自动撤销。
 一次只运行一个 `send_audio`；不要同时调用低层 append 或在生产者尚未结束时 commit/clear。
 
 `connect()` 等待 `session.created`、发送初始配置并等待 `session.updated` 后返回。
-这两个事件仍然交付给用户。`session.update()` 等后续方法只发送命令，返回生成的客户端 event_id，
+这两个事件仍然交付给用户。`session.update()` 等 JSON 命令返回客户端 event_id，
 不表示服务端接受或执行完成；通过事件观察结果及关联错误。
 
 同步用法相同，将 `AsyncAudioHarness` 换成 `AudioHarness`，使用 `with`、普通 `for`，不加 `await`。
 连续发送和消费必须并行（同步使用调用方线程），避免输出积压。
+
+### Opus 转写输入
+
+接入支持 `audio/opus` 的服务时，使用 `AudioFormat.opus()` 建立 AHA 转写连接。
+服务端需要在 `session.updated` 中确认该格式。格式在建立连接时选定。
+
+```python
+from aha import AudioFormat, AudioHarness
+
+with AudioHarness(base_url="https://audio.example/v1") as client:
+    with client.transcriptions.connect(
+        model="qwen3-asr",
+        audio=AudioFormat.opus(sample_rate=16000),
+        session={"audio": {"input": {"turn_detection": None}}},
+    ) as session:
+        session.send_audio(opus_packets)
+        session.input_audio_buffer.commit()
+        for event in session.events():
+            if event.type == "conversation.item.input_audio_transcription.completed":
+                print(event.transcript)
+                break
+```
+
+`sample_rate` 是服务端解码后的 PCM 采样率，支持 16 或 24 kHz。应用侧先编码为单声道
+Opus。每个 `bytes` 是一个完整的原始包，省略 Ogg、WebM 或 RTP 封装。
+包时长由编码器决定，单包最长 120 ms。同一连接可交替发送不同包时长，服务端按包解码。
+`Limits.chunk_ms` 只影响 PCM 分块。SDK 保留 Opus 包边界，不解析或重编码音频。
+`send_audio` 逐包发送，也可用 `input_audio_buffer.append(packet)` 发送单个包。
+服务端确认 `audio/opus` 后，每个包直接作为一条 WebSocket 二进制消息发送。
+服务端将该消息视为一次 `input_audio_buffer.append`，消息体只有原始 Opus 字节。
+无需额外字段、事件头或 Base64。会话更新、提交和清空仍使用原有 JSON 事件。
+
+Opus 会话的 `append(packet)` 和 `send({"type": "input_audio_buffer.append", "audio": packet})`
+返回 `None`。每包按原始字节数检查 `max_message_bytes`，不生成 `event_id`。
+显式传入事件 ID 或其他附加字段会报错。切换音频格式请重新建立连接。
+
+[短录音示例](examples/opus_stream.py) 使用 PyAV 编码，默认每包 120 ms、目标码率 24 kbps、
+16 kHz 单声道。只有运行示例才需要安装带 libopus 编码器的 PyAV。可通过 `--packet-ms` 调整
+打包时长。实时采集时，较短的包能更早送达服务端，较长的包可减少发送次数。
+
+```bash
+python -m pip install av
+AHA_BASE_URL=http://localhost:50052/v1 python examples/opus_stream.py sample.wav \
+    --packet-ms 120 --bitrate 24000 --rate 16000
+```
 
 ## 语音智能体与控制
 
@@ -263,6 +308,6 @@ python -m pip install "pytest>=8.4,<9" "pytest-asyncio>=1.2,<2"
 python -m pytest tests
 ```
 
-Schema 是现有线协议（JSON 中音频为 Base64）；Python `send()` 和事件视图使用 bytes。
+Schema 描述 JSON 事件，JSON 中的音频使用 Base64。Opus 转写的二进制上行消息见上文。
 服务端应使用 `aha.contracts` 的原有严格适配器，客户端宽容解析不会改变服务端验证规则。
 测试使用本地 WebSocket 服务，不依赖模型或外部服务。

@@ -10,24 +10,27 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .contracts import AHA_REALTIME_SERVER_EVENT_ADAPTER, event_payload
+from .contracts import AHA_REALTIME_SERVER_EVENT_ADAPTER, AhaAudioOpus, event_payload
 from .contracts.json_codec import decode_server_event, encode_client_event
-from .errors import ProtocolError
+from .errors import HandshakeError, ProtocolError
 
 
 @dataclass(frozen=True)
 class AudioFormat:
     sample_rate: Literal[16000, 24000] = 24000
     channels: Literal[1] = 1
+    encoding: Literal["pcm16", "opus"] = "pcm16"
 
     def __post_init__(self) -> None:
+        if self.encoding not in ("pcm16", "opus"):
+            raise ValueError("音频编码必须是 pcm16 或 opus")
         if (
             type(self.sample_rate) is not int
             or self.sample_rate not in (16000, 24000)
             or type(self.channels) is not int
             or self.channels != 1
         ):
-            raise ValueError("只支持 16/24 kHz 单声道 PCM S16LE")
+            raise ValueError("只支持单声道，输入 PCM 或 Opus 解码输出的采样率须为 16/24 kHz")
 
     @classmethod
     def pcm16(
@@ -35,8 +38,23 @@ class AudioFormat:
     ) -> AudioFormat:
         return cls(sample_rate, channels)
 
+    @classmethod
+    def opus(cls, sample_rate: Literal[16000, 24000] = 24000) -> AudioFormat:
+        """发送单声道 Opus 包，sample_rate 指定服务端的解码输出采样率。"""
+        return cls(sample_rate=sample_rate, encoding="opus")
+
     def wire(self) -> dict[str, Any]:
-        return {"type": "audio/pcm", "rate": self.sample_rate}
+        media_type = "audio/opus" if self.encoding == "opus" else "audio/pcm"
+        return {"type": media_type, "rate": self.sample_rate}
+
+
+def check_audio_confirmation(event: BaseModel, requested: AudioFormat) -> None:
+    if requested.encoding != "opus" or event.type != "session.updated":
+        return
+    audio = getattr(event.session, "audio", None)
+    confirmed = getattr(getattr(audio, "input", None), "format", None)
+    if not isinstance(confirmed, AhaAudioOpus) or confirmed.rate != requested.sample_rate:
+        raise HandshakeError("服务端未确认请求的 Opus 输入格式", event=event)
 
 
 @dataclass(frozen=True)
@@ -109,13 +127,32 @@ def parse_event(raw: str | bytes) -> BaseModel:
         raise ProtocolError("服务端事件格式无效") from exc
 
 
-def encode_event(event: BaseModel | dict[str, Any], limit: int) -> tuple[str, str]:
-    payload = dict(event_payload(event))
+def encode_event(
+    event: BaseModel | dict[str, Any], limit: int, *, audio: AudioFormat | None = None
+) -> tuple[str | None, str | bytes]:
+    payload = event_payload(event)
+    if audio and audio.encoding == "opus" and payload.get("type") == "input_audio_buffer.append":
+        # 一条二进制消息就是一次 append，包外没有事件头或 ID。
+        packet = payload.get("audio")
+        if not isinstance(packet, bytes) or not packet:
+            raise ValueError("audio 必须为非空的 Opus 包 bytes")
+        if payload.get("event_id") is not None or payload.keys() - {"type", "audio", "event_id"}:
+            raise ValueError("Opus 二进制消息不支持 event_id 或其他附加字段")
+        if len(packet) > limit:
+            raise ValueError("Opus 包超过 max_message_bytes")
+        return None, packet
+
+    payload = dict(payload)
     identifier = payload.get("event_id") or f"evt_{uuid4().hex}"
     payload["event_id"] = identifier
-    raw = json.dumps(
-        encode_client_event(payload), ensure_ascii=False, separators=(",", ":"), allow_nan=False
-    )
+    encoded = encode_client_event(payload)
+    if audio and encoded["type"] == "session.update":
+        inputs = (encoded["session"].get("audio") or {}).get("input") or {}
+        fmt = inputs.get("format") or {}
+        if "format" in inputs and (audio.encoding == "opus" or fmt.get("type") == "audio/opus"):
+            if fmt != audio.wire():
+                raise ValueError("Opus 格式在建立连接时选定，切换格式请重新连接")
+    raw = json.dumps(encoded, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     if len(raw.encode("utf-8")) > limit:
         raise ValueError("事件超过 max_message_bytes")
     return identifier, raw
@@ -199,16 +236,19 @@ def initial_config(
     return value
 
 
-class PcmChunks:
-    """每次只保留一个输出块；来源块可以跨 PCM 样本边界。"""
+class AudioChunks:
+    """按指定大小切分 PCM，按原有边界传递 Opus 包。"""
 
     def __init__(self, audio: AudioFormat, chunk_ms: int) -> None:
-        self.size = audio.sample_rate * chunk_ms // 1000 * 2
+        self.size = audio.sample_rate * chunk_ms // 1000 * 2 if audio.encoding == "pcm16" else None
         self.pending = bytearray()
 
     def feed(self, block: bytes):
         if not isinstance(block, bytes):
             raise TypeError("音频来源必须产生 bytes")
+        if self.size is None:
+            yield block
+            return
         view = memoryview(block)
         offset = 0
         while offset < len(view):

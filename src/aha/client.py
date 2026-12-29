@@ -11,7 +11,7 @@ from typing import Any, BinaryIO, Generic, TypeVar
 import httpx
 from pydantic import ValidationError
 from websockets.asyncio.client import connect as async_connect
-from websockets.sync.client import connect as sync_connect
+from websockets.sync.client import ClientConnection, connect as sync_connect
 
 from ._async_session import AsyncRealtimeSession
 from ._common import AudioFormat, Limits, adapters_url, connection_url, initial_config
@@ -20,6 +20,29 @@ from .contracts import TranscriptionAdapter, TranscriptionAdapterList
 from .errors import ConnectionClosed, HandshakeError, ProtocolError
 
 C = TypeVar("C")
+
+
+class _TLSClientConnection(ClientConnection):
+    """同步 WSS 先写完 Upgrade 请求，避免首读和首写在 TLS 套接字上竞争。"""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._request_sent = threading.Event()
+        super().__init__(*args, **kwargs)
+
+    def recv_events(self) -> None:
+        # websockets 在构造时即启动读线程，随后才在调用线程发出握手请求。
+        self._request_sent.wait()
+        super().recv_events()
+
+    def send_data(self) -> None:
+        super().send_data()
+        if not self._request_sent.is_set():
+            self._request_sent.set()
+
+    def close_socket(self) -> None:
+        # 握手在首次写入前失败时也要唤醒读线程，以便连接正常退出。
+        self._request_sent.set()
+        super().close_socket()
 
 
 class _ConnectResource(Generic[C]):
@@ -37,10 +60,13 @@ class _ConnectResource(Generic[C]):
         diagnostics: bool = False,
     ) -> C:
         """配置完成后返回连接；初始 session 事件仍会交付 events()。"""
+        audio = audio or AudioFormat()
+        if audio.encoding == "opus" and not (self._transcription and extensions):
+            raise ValueError("Opus 仅用于开启 AHA 扩展的转写连接")
         return self._connect(
             model,
             self._transcription,
-            audio or AudioFormat(),
+            audio,
             session,
             extensions,
             diagnostics,
@@ -262,6 +288,8 @@ class AudioHarness(_Client):
         )
         config = initial_config(model, transcription, audio, session)
         options = self._options(url)
+        if url.startswith("wss://"):
+            options["create_connection"] = _TLSClientConnection
         try:
             ws = sync_connect(url, **options)
         except Exception as exc:

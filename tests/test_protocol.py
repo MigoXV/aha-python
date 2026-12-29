@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from aha.contracts.protocol import (
     AHA_REALTIME_CLIENT_EVENT_ADAPTER,
     AHA_REALTIME_SERVER_EVENT_ADAPTER,
+    AhaAudioOpus,
     AhaAudioPCM,
     AhaSessionCreatedEvent,
     AhaSessionUpdateEvent,
@@ -66,6 +67,26 @@ def test_extended_session_event_rejects_unsupported_pcm_rate() -> None:
         AHA_REALTIME_CLIENT_EVENT_ADAPTER.validate_python(
             _session_event("session.update", 8_000)
         )
+
+
+@pytest.mark.parametrize("rate", [16_000, 24_000])
+def test_transcription_events_accept_opus(rate: int) -> None:
+    for event_type, adapter in (
+        ("session.update", AHA_REALTIME_CLIENT_EVENT_ADAPTER),
+        ("session.created", AHA_REALTIME_SERVER_EVENT_ADAPTER),
+        ("session.updated", AHA_REALTIME_SERVER_EVENT_ADAPTER),
+    ):
+        event = _session_event(event_type, rate)
+        event["session"]["audio"]["input"]["format"]["type"] = "audio/opus"
+        decoded = adapter.validate_python(event)
+        assert decoded.session.audio.input.format == AhaAudioOpus(type="audio/opus", rate=rate)
+
+
+def test_transcription_events_reject_unsupported_opus_rate() -> None:
+    event = _session_event("session.update", 48_000)
+    event["session"]["audio"]["input"]["format"]["type"] = "audio/opus"
+    with pytest.raises(ValidationError):
+        AHA_REALTIME_CLIENT_EVENT_ADAPTER.validate_python(event)
 
 
 def test_standard_client_events_still_use_openai_models() -> None:

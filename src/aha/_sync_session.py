@@ -10,7 +10,14 @@ from typing import Any
 from pydantic import BaseModel
 from websockets.sync.client import ClientConnection
 
-from ._common import AudioFormat, Limits, PcmChunks, encode_event, parse_event
+from ._common import (
+    AudioChunks,
+    AudioFormat,
+    Limits,
+    check_audio_confirmation,
+    encode_event,
+    parse_event,
+)
 from ._resources import Resources
 from .errors import (
     AhaError,
@@ -22,13 +29,13 @@ from .errors import (
 )
 
 
-class RealtimeSession(Resources[str]):
+class RealtimeSession(Resources[str | None]):
     """原生同步 WebSocket 会话，不创建 asyncio 事件循环。"""
 
     def __init__(
         self, websocket: ClientConnection, audio: AudioFormat, limits: Limits
     ) -> None:
-        super().__init__(self.send)
+        super().__init__(self.send, opus=audio.encoding == "opus")
         self._ws = websocket
         self.audio = audio
         self._limits = limits
@@ -89,6 +96,8 @@ class RealtimeSession(Resources[str]):
                     raise ConsumerBackpressure("单个事件超过事件队列字节预算")
                 with self._condition:
                     self.last_event_id = getattr(event, "event_id", self.last_event_id)
+                    if self._opening:
+                        check_audio_confirmation(event, self.audio)
                     if event.type in ("session.created", "session.updated"):
                         self._signals.add(event.type)
                     if self._opening and event.type == "error":
@@ -138,9 +147,9 @@ class RealtimeSession(Resources[str]):
         if self._closing or self._ended:
             raise ConnectionClosed("Realtime 连接已关闭")
 
-    def send(self, event: BaseModel | dict[str, Any]) -> str:
+    def send(self, event: BaseModel | dict[str, Any]) -> str | None:
         self._check_open()
-        identifier, raw = encode_event(event, self._limits.max_message_bytes)
+        identifier, raw = encode_event(event, self._limits.max_message_bytes, audio=self.audio)
         deadline = time.monotonic() + self._limits.send_timeout
         if not self._write_lock.acquire(timeout=self._limits.send_timeout):
             raise SendTimeout("等待发送锁超时；本事件未发送")
@@ -182,7 +191,7 @@ class RealtimeSession(Resources[str]):
         if not self._audio_lock.acquire(blocking=False):
             raise RuntimeError("同一连接只允许一个 send_audio 生产者")
         try:
-            chunks = PcmChunks(self.audio, self._limits.chunk_ms)
+            chunks = AudioChunks(self.audio, self._limits.chunk_ms)
             for block in (audio,) if isinstance(audio, bytes) else audio:
                 self._check_open()
                 for chunk in chunks.feed(block):

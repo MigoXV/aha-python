@@ -17,8 +17,12 @@ class SessionResource(Resource[R]):
 
 
 class InputAudioBuffer(Resource[R]):
+    def __init__(self, send: Callable[[dict[str, Any]], R], *, opus: bool = False) -> None:
+        super().__init__(send)
+        self._opus = opus
+
     def append(self, audio: bytes) -> R:
-        if not isinstance(audio, bytes) or len(audio) % 2:
+        if not self._opus and (not isinstance(audio, bytes) or len(audio) % 2):
             raise ValueError("audio 必须为完整 PCM S16LE bytes")
         return self._send({"type": "input_audio_buffer.append", "audio": audio})
 
@@ -136,9 +140,9 @@ class AgentBackend(Resource[R]):
 
 
 class Resources(Generic[R]):
-    def __init__(self, send: Callable[[dict[str, Any]], R]) -> None:
+    def __init__(self, send: Callable[[dict[str, Any]], R], *, opus: bool = False) -> None:
         self.session = SessionResource(send)
-        self.input_audio_buffer = InputAudioBuffer(send)
+        self.input_audio_buffer = InputAudioBuffer(send, opus=opus)
         self.response = ResponseResource(send)
         self.conversation = Conversation(send)
         self.tools = Tools(send)

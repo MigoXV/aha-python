@@ -38,6 +38,7 @@ from .aha_v1 import (
     AhaVectorSearchGroup,
 )
 from .session import (
+    AhaAudioOpus,
     AhaAudioPCM,
     AhaAudioTranscription,
     AhaRealtimeSession,
@@ -85,6 +86,7 @@ __all__ = [
     "AHA_REALTIME_CLIENT_EVENT_ADAPTER",
     "AHA_REALTIME_SERVER_EVENT_ADAPTER",
     "AHA_REALTIME_SESSION_ADAPTER",
+    "AhaAudioOpus",
     "AhaAudioPCM",
     "AhaAudioTranscription",
     "AhaAgentBackendApprovalResponseEvent",
