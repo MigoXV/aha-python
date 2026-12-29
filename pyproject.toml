@@ -1,6 +1,6 @@
 [project]
 name = "aha-python"
-version = "0.2.0a3"
+version = "0.2.0a4"
 description = "Audio Harness 同步与异步 Python SDK 及共享 Realtime 契约"
 authors = [{name = "migo", email = "1695587905@qq.com"}]
 readme = "README.md"

@@ -6,7 +6,7 @@ Audio Harness Python SDK，发行包名为 `aha-python`，导入名为 `aha`。
 
 ```bash
 python -m pip wheel . --no-deps -w dist
-python -m pip install dist/aha_python-0.2.0a3-py3-none-any.whl
+python -m pip install dist/aha_python-0.2.0a4-py3-none-any.whl
 aha version
 ```
 
@@ -40,7 +40,7 @@ from aha import AudioHarness
 with AudioHarness(base_url="https://audio.example/v1") as client:
     adapters = client.transcriptions.adapters.list()
     for adapter in adapters.data:
-        print(adapter.id, adapter.type, adapter.model, adapter.num_virtual_tokens)
+        print(adapter.id, adapter.description, adapter.type, adapter.model, adapter.config)
 ```
 
 异步客户端使用 `await client.transcriptions.adapters.list()`。客户端调用
@@ -59,14 +59,22 @@ from aha import AudioHarness
 
 with AudioHarness(base_url="https://audio.example/v1") as client:
     adapters = client.transcriptions.adapters
-    adapter = adapters.create(id="domain", file=Path("h60-p064/prompt.safetensors"))
-    print(adapter.id, adapter.num_virtual_tokens)
+    adapter = adapters.create(id="domain", file=Path("h60-p064/prompt.safetensors"),
+                              description="深度学习术语转写")
+    print(adapter.id, adapter.config)
     updated = adapters.replace(adapter.id, file="WH03/prompt.safetensors")
-    print(updated.id, updated.num_virtual_tokens)
+    print(updated.id, updated.config)
     adapters.delete(adapter.id)
 ```
 
 `file` 接受路径字符串、`Path`、`bytes` 或已打开的二进制文件。SDK 从当前位置读到末尾，调用方负责关闭自己打开的文件。上传会把整个小型权重文件读入内存。创建和替换返回 `TranscriptionAdapter`，删除成功返回 `None`。
+
+查询、创建和替换返回的适配器都可读取 `description`。旧服务或未填写描述的条目返回 `None`。
+替换时省略 `description` 会保留原值，传空字符串可清除。
+
+`adapter.config` 的基类是 `aha.contracts.AdapterConfig`。SDK 按适配器的 `type` 选择配置子类。
+软提示使用 `PromptTuningConfig`，通过 `adapter.config.num_virtual_tokens` 读取长度。
+未识别类型的配置由 `AdapterConfig` 保留，可用 `adapter.config.model_dump()` 读取原有字段。
 
 Qwen-ASR 使用 POST 创建，PUT 保留原 ID，DELETE 卸载。重复创建或容量已满时捕获 `httpx.HTTPStatusError` 并检查 `exc.response.status_code == 409`。满额时可原位替换，新增前需先卸载。已选用该 ID 的连接从下一句开始使用新权重。卸载后收到 `soft_prompt_unloaded` 时，请用 `session.update` 重选或清除软提示。
 

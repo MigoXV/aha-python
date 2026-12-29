@@ -87,6 +87,10 @@ def _upload(file: _Upload) -> dict[str, tuple[str, bytes, str]]:
     return {"file": ("prompt.safetensors", data, "application/octet-stream")}
 
 
+def _adapter_fields(description: str | None) -> dict[str, str]:
+    return {} if description is None else {"description": description}
+
+
 class _Adapters:
     def __init__(self, client: _Client) -> None:
         self._client = client
@@ -96,16 +100,23 @@ class _Adapters:
         with httpx.Client(**options) as client:
             return _parse_adapter(client.get(url), TranscriptionAdapterList)
 
-    def create(self, id: str, *, file: _Upload) -> TranscriptionAdapter:
+    def create(
+        self, id: str, *, file: _Upload, description: str | None = None,
+    ) -> TranscriptionAdapter:
         url, options = self._client._adapter_request()
         with httpx.Client(**options) as client:
-            response = client.post(url, data={"id": _check_id(id)}, files=_upload(file))
+            response = client.post(
+                url, data={"id": _check_id(id), **_adapter_fields(description)}, files=_upload(file)
+            )
             return _parse_adapter(response, TranscriptionAdapter)
 
-    def replace(self, id: str, *, file: _Upload) -> TranscriptionAdapter:
+    def replace(
+        self, id: str, *, file: _Upload, description: str | None = None,
+    ) -> TranscriptionAdapter:
         url, options = self._client._adapter_request(_check_id(id))
         with httpx.Client(**options) as client:
-            return _parse_adapter(client.put(url, files=_upload(file)), TranscriptionAdapter)
+            response = client.put(url, data=_adapter_fields(description), files=_upload(file))
+            return _parse_adapter(response, TranscriptionAdapter)
 
     def delete(self, id: str) -> None:
         url, options = self._client._adapter_request(_check_id(id))
@@ -122,17 +133,25 @@ class _AsyncAdapters:
         async with httpx.AsyncClient(**options) as client:
             return _parse_adapter(await client.get(url), TranscriptionAdapterList)
 
-    async def create(self, id: str, *, file: _Upload) -> TranscriptionAdapter:
+    async def create(
+        self, id: str, *, file: _Upload, description: str | None = None,
+    ) -> TranscriptionAdapter:
         url, options = self._client._adapter_request()
         async with httpx.AsyncClient(**options) as client:
-            response = await client.post(url, data={"id": _check_id(id)},
-                                         files=await asyncio.to_thread(_upload, file))
+            response = await client.post(
+                url, data={"id": _check_id(id), **_adapter_fields(description)},
+                files=await asyncio.to_thread(_upload, file),
+            )
             return _parse_adapter(response, TranscriptionAdapter)
 
-    async def replace(self, id: str, *, file: _Upload) -> TranscriptionAdapter:
+    async def replace(
+        self, id: str, *, file: _Upload, description: str | None = None,
+    ) -> TranscriptionAdapter:
         url, options = self._client._adapter_request(_check_id(id))
         async with httpx.AsyncClient(**options) as client:
-            response = await client.put(url, files=await asyncio.to_thread(_upload, file))
+            response = await client.put(
+                url, data=_adapter_fields(description), files=await asyncio.to_thread(_upload, file)
+            )
             return _parse_adapter(response, TranscriptionAdapter)
 
     async def delete(self, id: str) -> None:
