@@ -6,7 +6,7 @@ Audio Harness Python SDK，发行包名为 `aha-python`，导入名为 `aha`。
 
 ```bash
 python -m pip wheel . --no-deps -w dist
-python -m pip install dist/aha_python-0.2.0a4-py3-none-any.whl
+python -m pip install dist/aha_python-0.2.0a6-py3-none-any.whl
 aha version
 ```
 
@@ -143,6 +143,31 @@ config = {"audio": {"input": {"transcription": {
 `session.audio.input.transcription.extra` 是可选的 JSON 对象，可包含嵌套对象、数组和
 `null`。SDK 保留该字段的层级及显式传入的 `None`，具体参数和更新语义由引擎定义。
 上面的扩展参数仅作示例。
+
+支持 AHA VAD 后处理的服务可在 `server_vad` 中接收结构化的 `post_processing` 配置。
+同步会话可通过下面的方式设置，异步会话在调用前加 `await`。
+
+```python
+from aha.contracts import AhaServerVad, AhaVadPostProcessing
+
+vad = AhaServerVad(
+    type="server_vad",
+    post_processing=AhaVadPostProcessing(
+        smooth_window_size=5,
+        speech_threshold=0.5,
+        pad_start_frame=5,
+        min_speech_frame=8,
+        max_speech_frame=2_000,
+        min_silence_frame=20,
+    ),
+)
+session.session.update({"audio": {"input": {"turn_detection": vad.model_dump(exclude_unset=True)}}})
+```
+
+后处理字段均可省略。窗口、补音和时长字段为正整数帧数，FireRedVAD 的帧移为 10 ms。
+`speech_threshold` 为 0 到 1 之间的概率阈值。最短语音帧数不能超过最长语音帧数。
+OpenAI 标准字段 `prefix_padding_ms` 和 `silence_duration_ms` 继续使用毫秒。
+实际断句行为由支持此配置的服务实现。
 
 异步 `send_audio` 接受 bytes、同步或异步 bytes 迭代来源；同步版本接受 bytes 或同步来源。
 来源必须为 PCM S16LE 单声道，支持 16/24 kHz，默认 24 kHz。SDK 合并碎块并按默认 20 ms 分块，

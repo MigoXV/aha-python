@@ -5,8 +5,8 @@ from pydantic import ValidationError
 
 from aha._common import encode_event, parse_event
 from aha._resources import Resources
-from aha.contracts import AHA_REALTIME_SERVER_EVENT_ADAPTER
-from aha.contracts.json_codec import decode_client_event, encode_server_event
+from aha.contracts import AHA_REALTIME_SERVER_EVENT_ADAPTER, AhaServerVad, AhaVadPostProcessing
+from aha.contracts.json_codec import decode_client_event, decode_server_event, encode_server_event
 
 
 @pytest.mark.parametrize(
@@ -180,3 +180,52 @@ def test_transcription_extra_requires_json_object(extra):
         encode_event({"type": "session.update", "session": session}, 65536)
     with pytest.raises(ValidationError):
         decode_server_event({"type": "session.updated", "session": session, "event_id": "e"})
+
+
+@pytest.mark.parametrize("kind", ["transcription", "realtime"])
+@pytest.mark.parametrize("post_processing", [
+    {
+        "smooth_window_size": 5, "speech_threshold": 0.5, "pad_start_frame": 5,
+        "min_speech_frame": 8, "max_speech_frame": 2_000, "min_silence_frame": 20,
+    },
+    None,
+])
+def test_vad_post_processing_round_trip(kind, post_processing):
+    settings = {
+        "type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300,
+        "silence_duration_ms": 650, "post_processing": post_processing,
+    }
+    session = {"type": kind, "audio": {"input": {"turn_detection": settings}}}
+    event = {"type": "session.update", "session": session, "event_id": "cfg"}
+    _, encoded = encode_event(event, 65536)
+    assert json.loads(encoded) == event
+    vad = decode_client_event(event).session.audio.input.turn_detection
+    assert isinstance(vad, AhaServerVad)
+    assert "post_processing" in vad.model_fields_set
+    expected = AhaVadPostProcessing(**post_processing) if post_processing is not None else None
+    assert vad.post_processing == expected
+    updated = {**event, "type": "session.updated"}
+    parsed = decode_server_event(updated)
+    assert parsed.session.audio.input.turn_detection.post_processing == expected
+    assert encode_server_event(parsed) == updated
+
+
+@pytest.mark.parametrize("settings", [
+    {"type": "server_vad", "post_processing": {"min_speech_frame": -1}},
+    {"type": "server_vad", "post_processing": {"max_speech_frame": 0}},
+    {"type": "server_vad", "post_processing": {"min_speech_frame": "8"}},
+    {"type": "server_vad", "post_processing": {"min_speech_frame": 30, "max_speech_frame": 8}},
+    {"type": "server_vad", "post_processing": {"min_speech_duration_ms": 80}},
+    {"type": "server_vad", "post_processing": {"smooth_window_size": 0}},
+    {"type": "server_vad", "post_processing": {"pad_start_frame": 1.5}},
+    {"type": "server_vad", "post_processing": {"min_silence_frame": True}},
+    {"type": "server_vad", "post_processing": {"speech_threshold": 1.01}},
+    {"type": "semantic_vad", "post_processing": {}},
+])
+def test_vad_post_processing_rejects_invalid_client_config(settings):
+    session = {"type": "transcription", "audio": {"input": {"turn_detection": settings}}}
+    event = {"type": "session.update", "session": session, "event_id": "cfg"}
+    with pytest.raises(ValidationError):
+        encode_event(event, 65536)
+    with pytest.raises(ValidationError):
+        decode_client_event(event)
