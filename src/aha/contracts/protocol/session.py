@@ -36,6 +36,13 @@ class AhaAudioPCM(AudioPCM):
     type: Literal["audio/pcm"] | None = None
 
 
+class AhaAudioOpus(BaseModel):
+    """每条 WebSocket 二进制消息承载一个单声道 Opus 包，rate 为解码输出采样率。"""
+
+    type: Literal["audio/opus"]
+    rate: Literal[16_000, 24_000]
+
+
 # Pydantic validates the literal format tags. Avoid OpenAI's private request
 # transformation metadata, which isn't needed by the WebSocket codec.
 AhaAudioFormat: TypeAlias = AhaAudioPCM | AudioPCMU | AudioPCMA
@@ -110,7 +117,7 @@ class AhaRealtimeSessionCreateRequest(RealtimeSessionCreateRequest):
 class AhaRealtimeTranscriptionSessionAudioInput(
     RealtimeTranscriptionSessionAudioInput
 ):
-    format: AhaAudioFormat | None = None
+    format: AhaAudioFormat | AhaAudioOpus | None = None
     transcription: AhaAudioTranscription | None = None
     turn_detection: _AhaTurnDetection | None = None
 

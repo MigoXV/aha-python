@@ -8,7 +8,14 @@ from typing import Any
 from pydantic import BaseModel
 from websockets.asyncio.client import ClientConnection
 
-from ._common import AudioFormat, Limits, PcmChunks, encode_event, parse_event
+from ._common import (
+    AudioChunks,
+    AudioFormat,
+    Limits,
+    check_audio_confirmation,
+    encode_event,
+    parse_event,
+)
 from ._resources import Resources
 from .errors import (
     AhaError,
@@ -20,13 +27,13 @@ from .errors import (
 )
 
 
-class AsyncRealtimeSession(Resources[Awaitable[str]]):
+class AsyncRealtimeSession(Resources[Awaitable[str | None]]):
     """单连接、单事件消费者；close 不表示服务端处理完成。"""
 
     def __init__(
         self, websocket: ClientConnection, audio: AudioFormat, limits: Limits
     ) -> None:
-        super().__init__(self.send)
+        super().__init__(self.send, opus=audio.encoding == "opus")
         self._ws = websocket
         self.audio = audio
         self._limits = limits
@@ -84,6 +91,8 @@ class AsyncRealtimeSession(Resources[Awaitable[str]]):
                     raise ConsumerBackpressure("单个事件超过事件队列字节预算")
                 async with self._condition:
                     self.last_event_id = getattr(event, "event_id", self.last_event_id)
+                    if self._opening:
+                        check_audio_confirmation(event, self.audio)
                     if event.type in ("session.created", "session.updated"):
                         self._signals.add(event.type)
                     if self._opening and event.type == "error":
@@ -142,9 +151,9 @@ class AsyncRealtimeSession(Resources[Awaitable[str]]):
         if self._closing or self._ended:
             raise ConnectionClosed("Realtime 连接已关闭")
 
-    async def send(self, event: BaseModel | dict[str, Any]) -> str:
+    async def send(self, event: BaseModel | dict[str, Any]) -> str | None:
         self._check_open()
-        identifier, raw = encode_event(event, self._limits.max_message_bytes)
+        identifier, raw = encode_event(event, self._limits.max_message_bytes, audio=self.audio)
 
         async def write() -> None:
             async with self._write_lock:
@@ -177,7 +186,7 @@ class AsyncRealtimeSession(Resources[Awaitable[str]]):
         if self._audio_lock.locked():
             raise RuntimeError("同一连接只允许一个 send_audio 生产者")
         async with self._audio_lock:
-            chunks = PcmChunks(self.audio, self._limits.chunk_ms)
+            chunks = AudioChunks(self.audio, self._limits.chunk_ms)
             if isinstance(audio, AsyncIterable):
                 async for block in audio:
                     self._check_open()
