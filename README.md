@@ -40,7 +40,7 @@ from aha import AudioHarness
 with AudioHarness(base_url="https://audio.example/v1") as client:
     adapters = client.transcriptions.adapters.list()
     for adapter in adapters.data:
-        print(adapter.id, adapter.description, adapter.type, adapter.model, adapter.config)
+        print(adapter.id, adapter.description, adapter.details, adapter.config)
 ```
 
 异步客户端使用 `await client.transcriptions.adapters.list()`。客户端调用
@@ -59,8 +59,12 @@ from aha import AudioHarness
 
 with AudioHarness(base_url="https://audio.example/v1") as client:
     adapters = client.transcriptions.adapters
-    adapter = adapters.create(id="domain", file=Path("h60-p064/prompt.safetensors"),
-                              description="深度学习术语转写")
+    adapter = adapters.create(
+        id="domain",
+        file=Path("h60-p064/prompt.safetensors"),
+        description="深度学习术语转写",
+        details="覆盖 Transformer、LoRA 和 FlashAttention 等术语。\n适合技术分享与课程录音。",
+    )
     print(adapter.id, adapter.config)
     updated = adapters.replace(adapter.id, file="WH03/prompt.safetensors")
     print(updated.id, updated.config)
@@ -69,8 +73,10 @@ with AudioHarness(base_url="https://audio.example/v1") as client:
 
 `file` 接受路径字符串、`Path`、`bytes` 或已打开的二进制文件。SDK 从当前位置读到末尾，调用方负责关闭自己打开的文件。上传会把整个小型权重文件读入内存。创建和替换返回 `TranscriptionAdapter`，删除成功返回 `None`。
 
-查询、创建和替换返回的适配器都可读取 `description`。旧服务或未填写描述的条目返回 `None`。
-替换时省略 `description` 会保留原值，传空字符串可清除。
+查询、创建和替换返回的适配器都可读取 `description` 和 `details`。前者是用途摘要，
+后者是支持换行的详细说明。响应省略字段时，SDK 返回 `None`。
+上传 `details` 需要服务端支持，SDK 限制为 32 KiB（UTF-8）。
+替换时，`description` 和 `details` 均可分别省略以保留原值，或传入空字符串清除。
 
 `adapter.config` 的基类是 `aha.contracts.AdapterConfig`。SDK 按适配器的 `type` 选择配置子类。
 软提示使用 `PromptTuningConfig`，通过 `adapter.config.num_virtual_tokens` 读取长度。

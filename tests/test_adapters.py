@@ -20,7 +20,8 @@ def test_list_adapters(monkeypatch, base):
         assert request.extensions["timeout"]["connect"] == 3
         return httpx.Response(200, json={"object": "list", "data": [
             {"object": "adapter", "id": "ml", "model": "qwen3-asr",
-             "type": "prompt_tuning", "config": {"num_virtual_tokens": 64}},
+             "type": "prompt_tuning", "config": {"num_virtual_tokens": 64},
+             "details": "适合课程录音。\n覆盖 LoRA 等术语。"},
             {"object": "adapter", "id": "other", "model": "qwen3-asr", "type": "future"},
         ]})
 
@@ -32,8 +33,10 @@ def test_list_adapters(monkeypatch, base):
         assert isinstance(result, TranscriptionAdapterList)
         assert isinstance(result.data[0], TranscriptionAdapter)
         assert result.data[0].config == PromptTuningConfig(num_virtual_tokens=64)
+        assert result.data[0].details == "适合课程录音。\n覆盖 LoRA 等术语。"
         assert result.data[1].config is None
         assert result.data[1].description is None
+        assert result.data[1].details is None
     with pytest.raises(ConnectionClosed):
         client.transcriptions.adapters.list()
 
@@ -69,8 +72,10 @@ async def test_adapter_writes(monkeypatch, tmp_path, asynchronous):
     uploaded.write_bytes(b"original")
     replacement = BytesIO(b"replacement")
     calls = []
+    details = "适合技术分享。\n覆盖 LoRA 等术语。"
     result = {"object": "adapter", "type": "prompt_tuning", "model": "qwen3-asr",
-              "id": "ml?#%", "config": {"num_virtual_tokens": 64}, "description": "深度学习"}
+              "id": "ml?#%", "config": {"num_virtual_tokens": 64}, "description": "深度学习",
+              "details": details}
 
     def send(self, request):
         calls.append(request.method)
@@ -88,11 +93,14 @@ async def test_adapter_writes(monkeypatch, tmp_path, asynchronous):
             assert b'name="id"\r\n\r\nml?#%' in request.content
             assert b"original" in request.content
             assert b'name="description"\r\n\r\n' + result["description"].encode() in request.content
+            assert b'name="details"\r\n\r\n' + details.encode() in request.content
+            return httpx.Response(201, json=result)
         else:
             assert b'name="id"' not in request.content
             assert b"replacement" in request.content
             assert b'name="description"' in request.content
-        return httpx.Response(201 if request.method == "POST" else 200, json=result)
+            assert b'name="details"\r\n\r\n\r\n--' in request.content
+            return httpx.Response(200, json={**result, "details": None})
 
     async def async_send(self, request):
         await request.aread()
@@ -107,8 +115,12 @@ async def test_adapter_writes(monkeypatch, tmp_path, asynchronous):
         monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", async_send)
         async with AsyncAudioHarness(**options) as client:
             adapters = client.transcriptions.adapters
-            created = await adapters.create(id=result["id"], file=uploaded, description=result["description"])
-            updated = await adapters.replace(created.id, file=replacement, description=result["description"])
+            created = await adapters.create(
+                id=result["id"], file=uploaded, description=result["description"], details=details,
+            )
+            updated = await adapters.replace(
+                created.id, file=replacement, description=result["description"], details="",
+            )
             assert await adapters.delete(updated.id) is None
         with pytest.raises(ConnectionClosed):
             await adapters.create(id="new", file=uploaded)
@@ -116,12 +128,17 @@ async def test_adapter_writes(monkeypatch, tmp_path, asynchronous):
         monkeypatch.setattr(httpx.HTTPTransport, "handle_request", sync_send)
         with AudioHarness(**options) as client:
             adapters = client.transcriptions.adapters
-            created = adapters.create(id=result["id"], file=uploaded, description=result["description"])
-            updated = adapters.replace(created.id, file=replacement, description=result["description"])
+            created = adapters.create(
+                id=result["id"], file=uploaded, description=result["description"], details=details,
+            )
+            updated = adapters.replace(
+                created.id, file=replacement, description=result["description"], details="",
+            )
             assert adapters.delete(updated.id) is None
         with pytest.raises(ConnectionClosed):
             adapters.create(id="new", file=uploaded)
-    assert created == updated == TranscriptionAdapter(**result)
+    assert created == TranscriptionAdapter(**result)
+    assert updated == TranscriptionAdapter(**{**result, "details": None})
     assert calls == ["POST", "PUT", "DELETE"]
     assert not replacement.closed
 
@@ -130,6 +147,7 @@ def test_adapter_write_errors(monkeypatch):
     responses = iter([httpx.Response(409), httpx.Response(200, json={}), httpx.Response(404)])
 
     def send(self, request):
+        assert b'name="details"' not in request.read()
         return next(responses)
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
@@ -145,6 +163,22 @@ def test_adapter_write_errors(monkeypatch):
             adapters.replace("domain", file=b"payload")
         with pytest.raises(httpx.HTTPStatusError):
             adapters.delete("domain")
+
+
+def test_adapter_details_limit_is_measured_in_utf8_bytes(monkeypatch):
+    details = "词" * 10922 + "ab"
+
+    def send(self, request):
+        assert details.encode() in request.read()
+        return httpx.Response(201, json={"object": "adapter", "id": "domain", "model": "qwen3-asr",
+                                         "type": "prompt_tuning", "config": {"num_virtual_tokens": 64}})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
+    with AudioHarness(base_url="http://example.test", proxy=None) as client:
+        adapters = client.transcriptions.adapters
+        adapters.create("domain", file=b"payload", details=details)
+        with pytest.raises(ValueError, match="32 KiB"):
+            adapters.replace("domain", file=b"payload", details=details + "x")
 
 
 def test_adapter_config_requires_nested_prompt_tuning_and_preserves_unknown_types():
